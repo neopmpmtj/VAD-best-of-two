@@ -18,7 +18,7 @@ class Settings:
     consecutive: int = 5
     release_consecutive: int = 6
     gap_frames: int = 1
-    silence_s: float = 3.0
+    silence_s: float = 2.0
     noise_multiplier: float = 3.0
     min_level: float = 0.0001
     min_harmonicity: float = 0.35
