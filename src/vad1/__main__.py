@@ -1,20 +1,12 @@
 """Open the microphone, play tone1.wav when speech starts, then tone2.wav after silence."""
 
+import sys
+
 import numpy as np
 
 from .onset import OnsetDetector
+from .settings import Settings, load_preset
 from .voice import frame_rms, is_voiced, play_tone, play_tone2
-
-SAMPLE_RATE = 16000
-FRAME_S = 0.040
-HOP_S = 0.020
-CALIBRATION_S = 0.5
-# Three hops is about 60 ms, enough for a short word such as "okay".
-CONSECUTIVE = 3
-# 120 ms of no voice before the next word can count.
-RELEASE_CONSECUTIVE = 6
-# After tone1, this much speech-free audio plays tone2.
-SILENCE_S = 3.0
 
 
 def mic_frames(sample_rate: int, hop: int):
@@ -33,21 +25,25 @@ def mic_frames(sample_rate: int, hop: int):
             yield np.asarray(data, dtype=np.float32).reshape(-1)
 
 
-def main() -> None:
-    hop = int(SAMPLE_RATE * HOP_S)
-    frame_n = int(SAMPLE_RATE * FRAME_S)
-    calibrate_frames = int(round(CALIBRATION_S / HOP_S))
+def main(settings: Settings) -> None:
+    hop = int(settings.sample_rate * settings.hop_s)
+    frame_n = int(settings.sample_rate * settings.frame_s)
+    calibrate_frames = int(round(settings.calibration_s / settings.hop_s))
     buffer = np.zeros(frame_n, dtype=np.float32)
     filled = 0
     levels: list[float] = []
-    detector = OnsetDetector(CONSECUTIVE, RELEASE_CONSECUTIVE)
+    detector = OnsetDetector(
+        settings.consecutive,
+        settings.release_consecutive,
+        settings.gap_frames,
+    )
     ready = False
     count = 0
     listening_for_voice = True
     silence_s = 0.0
     busy_s = 0.0
     try:
-        for block in mic_frames(SAMPLE_RATE, hop):
+        for block in mic_frames(settings.sample_rate, hop):
             buffer = np.roll(buffer, -hop)
             buffer[-hop:] = block
             filled += hop
@@ -59,14 +55,14 @@ def main() -> None:
                 if len(levels) < calibrate_frames:
                     continue
                 noise = float(np.median(levels))
-                level_floor = max(noise * 3.0, 1e-4)
+                level_floor = max(noise * settings.noise_multiplier, settings.min_level)
                 ready = True
                 print(f"Ready. Room level {noise:.4f}.")
                 continue
             if busy_s > 0.0:
-                busy_s = max(0.0, busy_s - HOP_S)
+                busy_s = max(0.0, busy_s - settings.hop_s)
                 continue
-            voiced = is_voiced(buffer, SAMPLE_RATE, level_floor)
+            voiced = is_voiced(buffer, settings.sample_rate, level_floor, settings)
             if listening_for_voice:
                 if detector.update(voiced):
                     count += 1
@@ -78,8 +74,8 @@ def main() -> None:
             if voiced:
                 silence_s = 0.0
                 continue
-            silence_s += HOP_S
-            if silence_s < SILENCE_S:
+            silence_s += settings.hop_s
+            if silence_s < settings.silence_s:
                 continue
             print(f"[{count}] silence")
             busy_s = play_tone2()
@@ -90,5 +86,20 @@ def main() -> None:
         print("\nStopping...")
 
 
+def settings_from_args(argv: list[str]) -> tuple[str, Settings]:
+    if len(argv) == 1:
+        return "built-in", Settings()
+    if len(argv) == 2:
+        return argv[1], load_preset(argv[1])
+    print("Usage: python -m vad1 [preset]")
+    raise SystemExit(2)
+
+
 if __name__ == "__main__":
-    main()
+    try:
+        preset_name, settings = settings_from_args(sys.argv)
+    except (FileNotFoundError, ValueError) as exc:
+        print(exc)
+        raise SystemExit(1)
+    print(f"Settings: {preset_name}")
+    main(settings)

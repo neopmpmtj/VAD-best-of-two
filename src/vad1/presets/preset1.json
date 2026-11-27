@@ -1,0 +1,21 @@
+{
+  "sample_rate": 16000,
+  "frame_s": 0.04,
+  "hop_s": 0.02,
+  "calibration_s": 0.5,
+  "consecutive": 3,
+  "release_consecutive": 6,
+  "gap_frames": 1,
+  "silence_s": 3.0,
+  "noise_multiplier": 3.0,
+  "min_level": 0.0001,
+  "min_harmonicity": 0.35,
+  "pitch_low_hz": 70.0,
+  "pitch_high_hz": 400.0,
+  "min_f0_hz": 75.0,
+  "max_f0_hz": 360.0,
+  "min_fund_share": 0.12,
+  "max_fund_share": 0.95,
+  "max_peak_ratio": 0.5,
+  "harmonic_band_hz": 45.0
+}

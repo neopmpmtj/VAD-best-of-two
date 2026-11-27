@@ -12,17 +12,11 @@ from pathlib import Path
 
 import numpy as np
 
+from .settings import Settings
+
 TONE_FILE = Path(__file__).with_name("tone1.wav")
 TONE2_FILE = Path(__file__).with_name("tone2.wav")
 _clips: dict[Path, tuple[np.ndarray, int]] = {}
-
-MIN_HARMONICITY = 0.35
-MIN_F0_HZ = 75.0
-MAX_F0_HZ = 360.0
-MIN_FUND_SHARE = 0.12
-MAX_FUND_SHARE = 0.95
-MAX_PEAK_RATIO = 0.50
-HARMONIC_BAND_HZ = 45.0
 
 
 def frame_rms(frame: np.ndarray) -> float:
@@ -30,7 +24,7 @@ def frame_rms(frame: np.ndarray) -> float:
     return float(np.sqrt(np.mean(np.square(audio))))
 
 
-def is_voiced(frame: np.ndarray, sample_rate: int, level_floor: float) -> bool:
+def is_voiced(frame: np.ndarray, sample_rate: int, level_floor: float, settings: Settings) -> bool:
     """Return True when this frame looks like voiced speech."""
     audio = np.asarray(frame, dtype=np.float64).reshape(-1)
     audio = audio - float(np.mean(audio))
@@ -38,34 +32,34 @@ def is_voiced(frame: np.ndarray, sample_rate: int, level_floor: float) -> bool:
     if level < level_floor:
         return False
 
-    harmonicity, f0 = _pitch(audio, sample_rate)
-    if harmonicity < MIN_HARMONICITY or not MIN_F0_HZ <= f0 <= MAX_F0_HZ:
+    harmonicity, f0 = _pitch(audio, sample_rate, settings.pitch_low_hz, settings.pitch_high_hz)
+    if harmonicity < settings.min_harmonicity or not settings.min_f0_hz <= f0 <= settings.max_f0_hz:
         return False
 
     window = np.hanning(audio.size)
     power = np.square(np.abs(np.fft.rfft(audio * window)))
-    if float(np.max(power) / np.sum(power)) > MAX_PEAK_RATIO:
+    if float(np.max(power) / np.sum(power)) > settings.max_peak_ratio:
         return False
 
-    fund_share = _fund_share(power, audio.size, sample_rate, f0)
-    return MIN_FUND_SHARE <= fund_share <= MAX_FUND_SHARE
+    fund_share = _fund_share(power, audio.size, sample_rate, f0, settings.harmonic_band_hz)
+    return settings.min_fund_share <= fund_share <= settings.max_fund_share
 
 
-def _pitch(audio: np.ndarray, sample_rate: int) -> tuple[float, float]:
+def _pitch(audio: np.ndarray, sample_rate: int, low_hz: float, high_hz: float) -> tuple[float, float]:
     """Autocorrelation peak inside the speech pitch range."""
     size = audio.size
     spectrum = np.fft.rfft(audio, n=size * 2)
     corr = np.fft.irfft(spectrum * np.conj(spectrum))[:size]
     corr = corr / (corr[0] + 1e-12)
-    min_lag = int(sample_rate / 400)
-    max_lag = int(sample_rate / 70)
+    min_lag = int(sample_rate / high_hz)
+    max_lag = int(sample_rate / low_hz)
     region = corr[min_lag:max_lag]
     offset = int(np.argmax(region))
     lag = offset + min_lag
     return float(region[offset]), float(sample_rate) / float(lag)
 
 
-def _fund_share(power: np.ndarray, size: int, sample_rate: int, f0: float) -> float:
+def _fund_share(power: np.ndarray, size: int, sample_rate: int, f0: float, band_hz: float) -> float:
     """Share of the first three partials that sits on the fundamental.
 
     A vowel keeps energy on the fundamental and on the overtones. A pure beep
@@ -76,7 +70,7 @@ def _fund_share(power: np.ndarray, size: int, sample_rate: int, f0: float) -> fl
     fundamental = 0.0
     for partial in (1, 2, 3):
         center = f0 * partial
-        band = power[(freqs >= center - HARMONIC_BAND_HZ) & (freqs <= center + HARMONIC_BAND_HZ)]
+        band = power[(freqs >= center - band_hz) & (freqs <= center + band_hz)]
         energy = float(np.sum(band))
         total += energy
         if partial == 1:
